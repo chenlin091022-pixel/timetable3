@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>模擬選課課表（不限課程數，內建 Word 樣板）</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans TC", Arial, sans-serif; margin: 24px; line-height: 1.6; }
+    h1 { font-size: 20px; margin: 0 0 12px; }
+    .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+    label { font-size: 14px; color: #333; }
+    input, select { width: 100%; padding: 8px; box-sizing: border-box; }
+    button { padding: 8px 12px; cursor: pointer; }
+    table { border-collapse: collapse; width: 100%; margin-top: 12px; }
+    th, td { border: 1px solid #ddd; padding: 6px 8px; font-size: 14px; }
+    th { background: #f6f6f6; text-align: left; }
+    .row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+    .actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+    .muted { color: #666; font-size: 12px; }
+    .slot-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+    .slot-row select { width: auto; }
+    .pill { display:inline-block; padding:2px 8px; border:1px solid #ddd; border-radius: 999px; margin: 2px; font-size:12px; }
+  </style>
+</head>
+<body>
+  <h1>模擬選課課表（不限課程數，內建 Word 樣板）</h1>
+
+  <section>
+    <div class="grid">
+      <div>
+        <label>學年度</label>
+        <input id="year" placeholder="例如：113" />
+      </div>
+      <div>
+        <label>學期</label>
+        <input id="number" placeholder="例如：1 或 2" />
+      </div>
+      <div>
+        <label>系所</label>
+        <input id="dept" placeholder="例如：資訊教育學系" />
+      </div>
+      <div>
+        <label>學號</label>
+        <input id="sid" placeholder="例如：A1234567" />
+      </div>
+      <div>
+        <label>性別</label>
+        <input id="sex" placeholder="男 / 女" />
+      </div>
+      <div>
+        <label>姓名</label>
+        <input id="sname" placeholder="你的姓名" />
+      </div>
+    </div>
+  </section>
+
+  <hr>
+
+  <section>
+    <h2 style="font-size:18px;margin:0 0 8px;">新增課程</h2>
+    <div class="row">
+      <div><label>課號</label><input id="code"></div>
+      <div><label>課名</label><input id="name"></div>
+      <div><label>單位</label><input id="deptUnit"></div>
+      <div><label>教師</label><input id="teacher"></div>
+      <div><label>教室</label><input id="room"></div>
+      <div><label>學分</label><input id="credit" type="number" step="0.5"></div>
+    </div>
+
+    <div id="slotList"></div>
+    <div class="actions">
+      <button id="addSlot">＋ 增加上課時段</button>
+      <button id="addCourse">加入課程清單</button>
+    </div>
+    <div class="muted">提示：時段的「星期」以 1~6 代表週一到週六；「節次」可選 1~9, T, A, B, C, D, E。</div>
+  </section>
+
+  <section>
+    <h2 style="font-size:18px;margin:16px 0 8px;">已新增課程</h2>
+    <table id="courseTable">
+      <thead>
+        <tr>
+          <th>課號</th><th>課名</th><th>單位</th><th>教師</th><th>教室</th><th>學分</th><th>時段</th><th>操作</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+    <div class="actions">
+      <button id="exportWord">匯出 Word（Word 2003 XML）</button>
+    </div>
+  </section>
+
+<script>
+(function(){
+  const PERIODS = ["1","2","3","4","5","6","7","8","9","T","A","B","C","D","E"];
+  const DAYS = [1,2,3,4,5,6];
+  const state = { courses: [] };
+
+  const el = (sel) => document.querySelector(sel);
+  const slotList = el('#slotList');
+  const courseTbody = el('#courseTable tbody');
+
+  function addSlotRow() {
+    const wrap = document.createElement('div');
+    wrap.className = 'slot-row';
+    wrap.innerHTML = `
+      <label>星期</label>
+      <select class="day">
+        ${DAYS.map(d=>`<option value="${d}">${d}</option>`).join('')}
+      </select>
+      <label>節次</label>
+      <select class="period">
+        ${PERIODS.map(p=>`<option value="${p}">${p}</option>`).join('')}
+      </select>
+      <button type="button" class="remove">移除</button>
+    `;
+    wrap.querySelector('.remove').onclick = ()=> wrap.remove();
+    slotList.appendChild(wrap);
+  }
+
+  function readSlots() {
+    return Array.from(slotList.querySelectorAll('.slot-row')).map(row => ({
+      day: parseInt(row.querySelector('.day').value, 10),
+      period: row.querySelector('.period').value
+    }));
+  }
+
+  function renderTable() {
+    courseTbody.innerHTML = state.courses.map((c, idx) => {
+      const slots = c.slots.map(s => `<span class="pill">週${s.day}-${s.period}</span>`).join('');
+      return `<tr>
+        <td>${escapeHtml(c.code)}</td>
+        <td>${escapeHtml(c.name)}</td>
+        <td>${escapeHtml(c.deptUnit)}</td>
+        <td>${escapeHtml(c.teacher)}</td>
+        <td>${escapeHtml(c.room)}</td>
+        <td>${escapeHtml(String(c.credit||''))}</td>
+        <td>${slots||'<span class="muted">（未設定）</span>'}</td>
+        <td><button data-i="${idx}" class="del">刪除</button></td>
+      </tr>`;
+    }).join('');
+
+    courseTbody.querySelectorAll('.del').forEach(btn=>{
+      btn.onclick = ()=>{
+        const i = parseInt(btn.dataset.i,10);
+        state.courses.splice(i,1);
+        renderTable();
+      };
+    });
+  }
+
+  function escapeHtml(s){ return (s??'').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+  function xmlEsc(s){ return escapeHtml(s); }
+
+  function buildTimetableCells(courses){
+    const map = {};
+    for(const d of DAYS){
+      for(const p of PERIODS){
+        map[`${d}${p}`] = '';
+      }
+    }
+    for(const c of courses){
+      for(const s of c.slots||[]){
+        const key = `${s.day}${s.period}`;
+        if(map[key]) map[key] += '\n';
+        map[key] += c.name;
+      }
+    }
+    return map;
+  }
+
+  function buildWordXml(courses){
+    const tt = buildTimetableCells(courses);
+
+    function td(txt){ 
+      return `<w:tc><w:p><w:r><w:t>${xmlEsc(txt||'')}</w:t></w:r></w:p></w:tc>`; 
+    }
+    function tr(cells){ return `<w:tr>${cells.join('')}</w:tr>`; }
+
+    // 課表表頭
+    const head = tr([td('節次'), td('時間'), td('星期一'), td('星期二'), td('星期三'), td('星期四'), td('星期五'), td('星期六')]);
+
+    const rows = [
+      ['1','0810-0900'],
+      ['2','0910-1000'],
+      ['3','1010-1100'],
+      ['4','1110-1200'],
+      ['5','1230-1320'],
+      ['6','1330-1420'],
+      ['7','1430-1520'],
+      ['8','1530-1620'],
+      ['9','1630-1720'],
+      ['T','1730-1820'],
+      ['A','1820-1910'],
+      ['B','1915-2005'],
+      ['C','2010-2100'],
+      ['D','2105-2155'],
+      ['E','2200-2250']
+    ].map(([p, time]) => tr([
+      td(p), td(time),
+      td(tt[`1${p}`]), td(tt[`2${p}`]), td(tt[`3${p}`]), td(tt[`4${p}`]), td(tt[`5${p}`]), td(tt[`6${p}`])
+    ]));
+
+    // 课程清單表
+    const courseRows = courses.map(c => tr([
+      td(c.code), td(c.name), td(c.deptUnit), td(c.teacher), td(c.room), td(String(c.credit||''))
+    ]));
+
+    const totalCredit = courses.reduce((s,c)=> s + (parseFloat(c.credit)||0), 0);
+
+    // 從頁面帶入基本資料
+    const y = xmlEsc(document.getElementById('year').value || '');
+    const n = xmlEsc(document.getElementById('number').value || '');
+    const cls = xmlEsc(document.getElementById('dept').value || '');
+    const snum = xmlEsc(document.getElementById('sid').value || '');
+    const sx = xmlEsc(document.getElementById('sex').value || '');
+    const nm = xmlEsc(document.getElementById('sname').value || '');
+
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Word.Document"?>
+<w:wordDocument xmlns:w="http://schemas.microsoft.com/office/word/2003/wordml"
+                xmlns:v="urn:schemas-microsoft-com:vml"
+                xmlns:o="urn:schemas-microsoft-com:office:office">
+  <w:body>
+    <w:p><w:r><w:t>國立高雄師範大學 ${y} 學年度 第 ${n} 學期 學生個人模擬選課表</w:t></w:r></w:p>
+    <w:p><w:r><w:t>所屬系所： ${cls}    學號： ${snum}    性別： ${sx}    姓名： ${nm}</w:t></w:r></w:p>
+
+    <w:tbl>
+      ${head}
+      ${rows.join('')}
+    </w:tbl>
+
+    <w:p><w:r><w:t>已選課程清單</w:t></w:r></w:p>
+    <w:tbl>
+      ${tr([td('課號'), td('課名'), td('單位'), td('教師'), td('教室'), td('學分')])}
+      ${courseRows.join('')}
+    </w:tbl>
+
+    <w:p><w:r><w:t>總學分數：${xmlEsc(String(totalCredit))}</w:t></w:r></w:p>
+  </w:body>
+</w:wordDocument>`;
+  }
+
+  function download(filename, content, mime){
+    const blob = new Blob([content], {type: mime});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(()=>{
+      URL.revokeObjectURL(a.href);
+      a.remove();
+    }, 0);
+  }
+
+  // 綁定事件
+  document.getElementById('addSlot').onclick = addSlotRow;
+  document.getElementById('addCourse').onclick = ()=>{
+    const c = {
+      code: document.getElementById('code').value.trim(),
+      name: document.getElementById('name').value.trim(),
+      deptUnit: document.getElementById('deptUnit').value.trim(),
+      teacher: document.getElementById('teacher').value.trim(),
+      room: document.getElementById('room').value.trim(),
+      credit: document.getElementById('credit').value.trim(),
+      slots: readSlots()
+    };
+    state.courses.push(c);
+    // 清空欄位
+    ['code','name','deptUnit','teacher','room','credit'].forEach(id => document.getElementById(id).value = '');
+    slotList.innerHTML = '';
+    renderTable();
+  };
+
+  document.getElementById('exportWord').onclick = ()=>{
+    const xml = buildWordXml(state.courses);
+    const y = (document.getElementById('year').value || '學年度').replace(/[\\/:*?"<>|]/g, '_');
+    const n = (document.getElementById('number').value || '學期').replace(/[\\/:*?"<>|]/g, '_');
+    download(`模擬選課-${y}-${n}.doc`, xml, 'application/msword');
+  };
+
+  // 初始提供一個時段列方便操作
+  addSlotRow();
+})();
+</script>
+</body>
+</html>
